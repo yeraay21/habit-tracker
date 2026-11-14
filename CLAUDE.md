@@ -25,6 +25,9 @@
 | Conflictos | Gana el último cambio | Un solo usuario, casi siempre un solo dispositivo |
 | Notificaciones | Avisos `popup` de los propios eventos de Google Calendar | Llegan con la app cerrada sin necesidad de push propio |
 | Revisión nocturna | Evento recurrente diario "🌙 Revisión del día" (22:00 por defecto) en Tracker. La app reescribe el título de la ocurrencia de hoy: "🌙 Quedan N: …" | Única forma de tener un aviso nocturno con contenido sin backend |
+| Pendientes sin fecha | Evento de día completo en Tracker con `kind='todo'`, `prio` y `open='1'`. Se descargan con una consulta aparte (`privateExtendedProperty=open=1`, sin `timeMin`) y no caducan de la caché | No tienen fecha: no pueden depender de la ventana de sync |
+| Avisos por prioridad | Un evento repetido por prioridad (`kind='nag'`, "🔴 3 urgentes: …") con hasta 5 avisos `popup` al día; la app lo crea, retitula o borra según las pendientes abiertas (`updateNags` en `sync.js`). Frecuencias en `NAG_PRESETS` (`model.js`) y elegibles en Ajustes (`settings.nag`) | Sin backend no hay push propio; la lista solo cambia desde la app, así que el título del maestro siempre está al día aunque no se abra |
+| Resumen diario de tareas sin hora | Un evento suelto por día (`kind='digest'`, "📌 2 sin hacer: …") para hoy y los 6 días siguientes, con varios avisos; el de hoy incluye las atrasadas (`updateDigests` en `sync.js`, frecuencia en `settings.nag.digest`) | Las tareas sin hora no tenían ningún aviso hasta la revisión nocturna. Se escriben por adelantado para que avisen aunque no se abra la app |
 | Eventos externos marcados | La marca de "hecho" en eventos de otros calendarios (p. ej. `[Plan]`) se guarda **solo en local** (`localDone`) | No podemos escribir fuera de Tracker |
 | Diseño | Tema oscuro "cuaderno nocturno": fondo tinta cálida, acento lima `#d4ff3a`, fuentes Bricolage Grotesque + IBM Plex Mono | Uso frecuente de noche; el lima marca solo lo importante |
 
@@ -33,7 +36,7 @@
 index.html            shell: <main id="view">, barra inferior, botón +
 sw.js                 service worker (stale-while-revalidate; en localhost, primero la red)
 config.js             CLIENT_ID (público), zona horaria, ventana de sync, hora de revisión
-js/app.js             arranque, rutas por hash (#hoy #cal #ajustes #nueva), repintado
+js/app.js             arranque, rutas por hash (#hoy #pendientes #cal #ajustes #nueva), repintado
 js/auth.js            OAuth: signIn (popup GIS o redirección), canje, refresh, signOut
 js/gcal.js            REST Calendar v3; las funciones de escritura SOLO usan trackerCalId
 js/sync.js            caché server + cola outbox + vista combinada; flush, pull, revisión nocturna
@@ -41,7 +44,7 @@ js/model.js           evento ↔ tarea/hábito, recurrencia, itemsForDay, pickNe
 js/backup.js          exportar/importar JSON
 js/mock.js            Google Calendar falso para ?demo=1 (también prohíbe escribir fuera de Tracker)
 js/store.js, dates.js utilidades
-js/ui/*.js            today, calendar, editor, settings, items (filas/fichas), actions (tocar/mantener), dom (h(), sheet, toast)
+js/ui/*.js            today, todos (pendientes sin fecha), calendar, editor, settings, items (filas/fichas), actions (tocar/mantener), dom (h(), sheet, toast)
 tools/dev-server.mjs  servidor estático local (node, sin dependencias)
 ```
 
@@ -57,6 +60,10 @@ tools/dev-server.mjs  servidor estático local (node, sin dependencias)
 `extendedProperties.private`:
 - `trk='1'`, `kind='task'|'habit'|'review'`, `uid` (estable, para copias de seguridad), `rem` (minutos de aviso o '').
 - Hábito (en el maestro): `freq='daily'|'days'|'weekly'`, `days='MO,WE'`, `perWeek`, `target`, `unit`.
+- Pendiente sin fecha: `kind='todo'`, `prio='high'|'med'|'low'`, `open='1'|'0'`, `since` (día de alta). Al hacerla se mueve a hoy y pasa a `✓ Título`. "Hacerla hoy" la convierte en `kind='task'`.
+- Aviso de pendientes (maestro repetido, uno por prioridad): `kind='nag'`, `prio`, `sig` (clave de `NAG_PRESETS` con la que se creó). No se exporta en las copias: se regenera solo.
+- Resumen diario: `kind='digest'`, `sig`. Tampoco se exporta.
+- `itemsForDay` ignora `todo`, `nag`, `digest` y `review`; las pendientes se leen con `todoItems`.
 - Estado (en la tarea o en **cada ocurrencia** del hábito, que pasa a ser excepción): `done`, `doneAt`, `count`, `touched='1'` (sirve para exportar el historial).
 
 Representación:
@@ -71,6 +78,7 @@ Representación:
 - `node tools/dev-server.mjs` → `http://localhost:8080/?demo=1`. El modo demo usa otro prefijo de localStorage (`trkdemo.`) y no toca la cuenta real.
 - Ajustes (demo) → "Simular sin conexión" o "Reiniciar demo".
 - Probado en demo (7-nov-2026): crear una tarea con aviso en Tracker, marcarla, la revisión nocturna se actualiza, hábitos con contador / días / N por semana, cola sin conexión con coalescencia, hábito creado sin conexión y marcado (camino `resolve`), calendario semana y mes, exportar e importar sin duplicados.
+- Pendientes y avisos (14-nov-2026): probada la lógica con un script de Node contra el mock (crear, un aviso por prioridad, retitular al marcar, borrar el aviso al vaciar una prioridad, cambiar prioridad y frecuencia, "hacerla hoy", sin escrituras en bucle). Igual para el resumen diario (uno por día con tareas sin hora, atrasadas en el de hoy, se borra al terminar, "sin avisos"). Interfaz vista en demo en escritorio (Pendientes, Hoy, Ajustes); el menú de mantener pulsado y el editor "Sin fecha" no se probaron a mano. Sin probar en Google real: que lleguen los 5 avisos de un mismo evento y `INTERVAL=3`.
 - **Sin probar contra Google real** (faltan credenciales): el canje del código en el navegador (CORS de `oauth2.googleapis.com/token`), el popup de GIS dentro de la PWA instalada, el comportamiento real de `calendar.app.created` y las excepciones de ocurrencias en Google.
 
 ## Convenciones

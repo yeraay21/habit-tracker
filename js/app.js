@@ -6,10 +6,12 @@ import { renderToday } from './ui/today.js';
 import { renderCalendar, selectedDate } from './ui/calendar.js';
 import { renderSettings } from './ui/settings.js';
 import { openEditor } from './ui/editor.js';
+import { renderTodos } from './ui/todos.js';
+import { todoItems } from './model.js';
 import { toast } from './ui/dom.js';
 import { ymd } from './dates.js';
 
-const views = { hoy: renderToday, cal: renderCalendar, ajustes: renderSettings };
+const views = { hoy: renderToday, pendientes: renderTodos, cal: renderCalendar, ajustes: renderSettings };
 const main = document.getElementById('view');
 let current = 'hoy';
 
@@ -33,13 +35,26 @@ function render(enter = false) {
   if (!enter && current === 'ajustes' && main.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
   const y = window.scrollY;
   const openDetails = [...main.querySelectorAll('details[open]')].length > 0;
+  // Campos marcados con data-keep (alta rápida de pendientes): conservan el foco al repintar.
+  const a = document.activeElement;
+  const keep = !enter && a && main.contains(a) && a.dataset.keep ? a : null;
   main.classList.toggle('enter', enter);
   main.replaceChildren();
   views[current](main);
   if (!enter) {
     if (openDetails) main.querySelectorAll('details').forEach((d) => { d.open = true; });
+    if (keep?.isConnected) keep.focus({ preventScroll: true });
     window.scrollTo(0, y);
   }
+  badge();
+}
+
+/** Número de pendientes abiertas sobre la pestaña (en naranja si hay alguna de prioridad alta). */
+function badge() {
+  const el = document.getElementById('todo-badge');
+  const { open } = todoItems(sync.getView().events);
+  el.textContent = open.length ? String(open.length) : '';
+  el.classList.toggle('hot', open.some((t) => t.prio === 'high'));
 }
 
 let raf = 0;
@@ -59,7 +74,8 @@ async function boot() {
   }
 
   document.getElementById('fab').addEventListener('click', () => {
-    openEditor({ date: current === 'cal' ? selectedDate() : ymd(new Date()) });
+    if (current === 'pendientes') openEditor({ kind: 'todo' });
+    else openEditor({ date: current === 'cal' ? selectedDate() : ymd(new Date()) });
   });
   window.addEventListener('hashchange', route);
   sync.subscribe(scheduleRender);

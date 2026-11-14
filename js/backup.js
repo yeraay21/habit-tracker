@@ -46,9 +46,9 @@ export async function exportBackup() {
     exportedAt: new Date().toISOString(),
     source,
     settings: { reviewTime: s.reviewTime, visibleCals: s.visibleCals },
-    events: events.filter((e) => kindOf(e) !== 'review').map(clean),
+    events: events.filter((e) => !['review', 'nag', 'digest'].includes(kindOf(e))).map(clean), // los avisos se regeneran solos
     occurrences: occurrences
-      .filter((o) => priv(o).uid && kindOf(o) !== 'review')
+      .filter((o) => priv(o).uid && !['review', 'nag', 'digest'].includes(kindOf(o)))
       .map((o) => ({ masterUid: priv(o).uid, occ: ymd(startOf(o)), summary: o.summary, private: priv(o) })),
     localDone: sync.localDone(),
   };

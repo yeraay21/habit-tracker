@@ -1,6 +1,6 @@
 // Qué pasa al tocar o mantener pulsado un elemento (compartido por Hoy y Calendario).
 import * as sync from '../sync.js';
-import { donePatch, countPatch, moveTaskPatch, archivePatch, startOf } from '../model.js';
+import { donePatch, countPatch, moveTaskPatch, archivePatch, startOf, todoDonePatch, prioPatch, todoToTaskPatch, PRIOS } from '../model.js';
 import { addDays, startOfDay, ymd, sameDay, hm } from '../dates.js';
 import { actionSheet, toast, vibrate } from './dom.js';
 import { openEditor } from './editor.js';
@@ -8,7 +8,10 @@ import { openEditor } from './editor.js';
 /** Toque: marcar / desmarcar, o +1 en hábitos con objetivo numérico. */
 export function toggle(it) {
   vibrate();
-  if (it.kind === 'habit' && it.target > 1) {
+  if (it.kind === 'todo') {
+    sync.patch(it.ev, todoDonePatch(it.ev, !it.done));
+    toast(it.done ? 'Vuelve a pendientes' : 'Hecha ✓ · una menos');
+  } else if (it.kind === 'habit' && it.target > 1) {
     sync.patch(it.ev, countPatch(it.ev, +1));
     const n = Math.min(99, it.count + 1);
     if (n === it.target) toast(`¡${it.title}: objetivo cumplido! ${n}/${it.target}`);
@@ -23,6 +26,21 @@ export function toggle(it) {
 export function more(it) {
   const today = startOfDay(new Date());
   const when = it.allDay ? 'Sin hora' : `${hm(it.start)}–${hm(it.end)}`;
+
+  if (it.kind === 'todo') {
+    const label = PRIOS.find((x) => x.id === it.prio).label;
+    actionSheet(it.title, `Pendiente sin fecha · prioridad ${label.toLowerCase()}`, [
+      { label: it.done ? 'Marcar como no hecha' : 'Marcar como hecha', run: () => toggle(it) },
+      !it.done && { label: 'Hacerla hoy', hint: 'pasa a Hoy', run: () => { sync.patch(it.ev, todoToTaskPatch(it.ev, ymd(today))); toast('Movida a Hoy'); } },
+      !it.done && { label: 'Hacerla mañana', run: () => { sync.patch(it.ev, todoToTaskPatch(it.ev, ymd(addDays(today, 1)))); toast('Movida a mañana'); } },
+      ...PRIOS.filter((x) => !it.done && x.id !== it.prio).map((x) => ({
+        label: `Prioridad ${x.label.toLowerCase()}`, hint: x.icon, run: () => sync.patch(it.ev, prioPatch(it.ev, x.id)),
+      })),
+      { label: 'Editar', run: () => openEditor({ ev: it.ev }) },
+      { label: 'Eliminar', danger: true, run: () => { sync.remove(it.ev.id); toast('Pendiente eliminada'); } },
+    ]);
+    return;
+  }
 
   if (!it.tracker) {
     const cal = sync.calendarOf(it.ev._cal);

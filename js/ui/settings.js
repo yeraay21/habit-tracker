@@ -3,7 +3,7 @@ import * as auth from '../auth.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { exportBackup, importBackup } from '../backup.js';
-import { reviewTimeBody } from '../model.js';
+import { reviewTimeBody, PRIOS, NAG_PRESETS, NAG_DEFAULTS } from '../model.js';
 import { CONFIG } from '../../config.js';
 import { h, toast } from './dom.js';
 import { syncChip } from './items.js';
@@ -19,6 +19,7 @@ export function renderSettings(root) {
     accountCard(st),
     store.DEMO ? null : credentialsCard(s),
     calendarsCard(s),
+    nagCard(s),
     reviewCard(s),
     backupCard(),
     diagnosticsCard(),
@@ -148,6 +149,34 @@ function calendarsCard(s) {
   }
   card.append(h('p', { class: 'hint', style: { marginTop: '8px' } }, 'Los demás calendarios solo se leen: la app no tiene permiso para modificarlos.'));
   return card;
+}
+
+/** Cada cuánto avisa el móvil de las pendientes sin fecha, según su prioridad. */
+function nagCard(s) {
+  const conf = { ...NAG_DEFAULTS, ...(s.nag || {}) };
+  return h('section', { class: 'card' },
+    h('h3', null, 'Avisos de pendientes'),
+    h('p', null, 'Mientras tengas pendientes sin fecha abiertas, Google Calendar te avisa con la lista ("🔴 3 urgentes: …"). Elige la insistencia de cada prioridad.'),
+    PRIOS.map((p) => h('label', { class: 'field' }, h('span', null, `${p.icon} Prioridad ${p.label.toLowerCase()}`),
+      h('select', {
+        value: String(conf[p.id]),
+        onchange: (e) => {
+          store.updateSettings({ nag: { ...(store.getSettings().nag || {}), [p.id]: e.target.value } });
+          sync.refresh();
+          toast(`${p.label}: ${NAG_PRESETS[e.target.value].label.toLowerCase()}`);
+        },
+      }, Object.entries(NAG_PRESETS).map(([k, v]) => h('option', { value: k }, v.times.length ? `${v.label} · ${v.times.join(', ')}` : v.label))))),
+    h('label', { class: 'field' }, h('span', null, '📌 Tareas del día sin hora (y atrasadas)'),
+      h('select', {
+        value: String(conf.digest),
+        onchange: (e) => {
+          store.updateSettings({ nag: { ...(store.getSettings().nag || {}), digest: e.target.value } });
+          sync.refresh();
+          toast(`Tareas sin hora: ${NAG_PRESETS[e.target.value].label.toLowerCase()}`);
+        },
+      }, Object.entries(NAG_PRESETS).filter(([, v]) => v.every === 1).map(([k, v]) => h('option', { value: k }, v.times.length ? `${v.label} · ${v.times.join(', ')}` : v.label)))),
+    h('p', { class: 'hint', style: { margin: '0' } }, 'Si no te enteras de los avisos: en Android, Ajustes → Aplicaciones → Calendar → Notificaciones, activa sonido, vibración y "mostrar en pantalla" para los recordatorios de eventos, y quita a Calendar la optimización de batería.'),
+  );
 }
 
 function reviewCard(s) {

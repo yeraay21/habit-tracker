@@ -13,6 +13,7 @@ import { CONFIG } from '../config.js';
 import {
   mergePatch, mergeBody, stripNulls, expandHabit, priv, startOf, endOf, onDay,
   itemsForDay, overdueTasks, reviewBody, reviewText, TZ,
+  PRIOS, NAG_PRESETS, NAG_DEFAULTS, todoItems, nagText, nagBody, digestText, digestBody,
 } from './model.js';
 import { addDays, startOfDay, ymd, parseYmd } from './dates.js';
 
@@ -57,6 +58,7 @@ function mainWindow() {
 }
 
 const keyOf = (id) => `${TRK}|${id}`;
+const isOpenTodo = (ev) => priv(ev).kind === 'todo' && priv(ev).open === '1';
 function decorate(ev, alias) {
   ev._cal = alias;
   ev._key = `${alias}|${ev.id}`;
@@ -323,6 +325,8 @@ async function pull(from, to, { main = false } = {}) {
   const q = { timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: true };
   const results = await Promise.all(visible.map((c) => gcal.listEvents(c.id, q).then((items) => [c, items])));
   const masters = main ? await gcal.listEvents(trackerId, { singleEvents: false, timeMin: from.toISOString(), privateExtendedProperty: 'trk=1' }) : null;
+  // Las pendientes sin fecha se piden aparte: pueden ser más antiguas que la ventana.
+  const todos = main ? await gcal.listEvents(trackerId, { singleEvents: false, privateExtendedProperty: 'open=1' }) : null;
 
   for (const [k, ev] of Object.entries(server.events)) {
     const overlaps = startOf(ev) < to && endOf(ev) > from;
@@ -335,9 +339,13 @@ async function pull(from, to, { main = false } = {}) {
     server.masters = {};
     for (const m of masters) if (m.recurrence && !m.recurringEventId && m.status !== 'cancelled') server.masters[m.id] = decorate(m, TRK);
   }
-  // No guardar más de ~2 meses de pasado.
+  if (todos) {
+    for (const [k, ev] of Object.entries(server.events)) if (ev._cal === TRK && isOpenTodo(ev)) delete server.events[k];
+    for (const ev of todos) if (ev.status !== 'cancelled' && !ev.recurrence) { const e = decorate(ev, TRK); server.events[e._key] = e; }
+  }
+  // No guardar más de ~2 meses de pasado (salvo las pendientes abiertas, que no caducan).
   const limit = addDays(startOfDay(new Date()), -60);
-  for (const [k, ev] of Object.entries(server.events)) if (endOf(ev) < limit) delete server.events[k];
+  for (const [k, ev] of Object.entries(server.events)) if (endOf(ev) < limit && !isOpenTodo(ev)) delete server.events[k];
   server.ranges = [...(main ? [] : server.ranges), [ymd(from), ymd(to)]].slice(-12);
   if (main) server.lastSync = Date.now();
   persist();
@@ -385,7 +393,73 @@ function ensureReview() {
 let reviewTimer = null;
 function scheduleReview() {
   clearTimeout(reviewTimer);
-  reviewTimer = setTimeout(updateReview, 2500);
+  reviewTimer = setTimeout(() => { updateReview(); updateNags(); updateDigests(); }, 2500);
+}
+
+/**
+ * Resumen diario de tareas sin hora: un evento suelto por día (hoy y los 6 siguientes) con
+ * varios avisos, "📌 2 sin hacer: …". Se deja escrito por adelantado para que avise aunque
+ * no abras la app; el de hoy incluye además las atrasadas.
+ */
+function updateDigests() {
+  if (auth.status() !== 'signedIn' || !server.lastSync) return;
+  const v = getView();
+  const key = String({ ...NAG_DEFAULTS, ...(store.getSettings().nag || {}) }.digest);
+  const preset = NAG_PRESETS[key]?.every === 1 && NAG_PRESETS[key].times.length ? key : 'off';
+  const today = startOfDay(new Date());
+  const existing = {};
+  for (const ev of Object.values(v.events)) {
+    if (priv(ev).kind !== 'digest' || ev.status === 'cancelled') continue;
+    const d = ymd(startOf(ev));
+    if (startOf(ev) < today || existing[d]) remove(ev.id); // días pasados y duplicados
+    else existing[d] = ev;
+  }
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(today, i);
+    const d = ymd(day);
+    const list = preset === 'off' ? [] : [
+      ...(i === 0 ? overdueTasks(v.events, today) : []),
+      ...itemsForDay(v.events, day).filter((it) => it.kind === 'task' && it.allDay && !it.done),
+    ];
+    const ev = existing[d];
+    if (!list.length) {
+      if (ev) remove(ev.id);
+      continue;
+    }
+    const text = digestText(list, auth.appUrl());
+    if (!ev) create(digestBody(d, preset, text));
+    else if (priv(ev).sig !== preset) patch(ev, digestBody(d, preset, text, priv(ev).uid));
+    else if (ev.summary !== text.summary || ev.description !== text.description) patch(ev, text);
+  }
+}
+
+/** Vuelve a calcular los avisos (p. ej. al cambiar su frecuencia en Ajustes). */
+export const refresh = () => emit();
+
+/**
+ * Avisos de pendientes: un evento repetido por prioridad ("🔴 3 urgentes: …") con varios
+ * avisos al día. Se crea, se retitula o se borra según las pendientes abiertas que haya.
+ * Como la lista solo cambia desde la app, el título siempre está al día aunque no la abras.
+ */
+function updateNags() {
+  if (auth.status() !== 'signedIn' || !server.lastSync) return; // sin una descarga previa podríamos duplicarlos
+  const v = getView();
+  const conf = { ...NAG_DEFAULTS, ...(store.getSettings().nag || {}) };
+  const { open } = todoItems(v.events);
+  for (const { id: prio } of PRIOS) {
+    const [master, ...dupes] = Object.values(v.masters).filter((m) => priv(m).kind === 'nag' && priv(m).prio === prio);
+    dupes.forEach((d) => remove(d.id));
+    const list = open.filter((t) => t.prio === prio);
+    const preset = NAG_PRESETS[conf[prio]] ? String(conf[prio]) : 'off';
+    if (!list.length || preset === 'off') {
+      if (master) remove(master.id);
+      continue;
+    }
+    const text = nagText(prio, list, auth.appUrl());
+    if (!master) create(nagBody(prio, preset, text));
+    else if (priv(master).sig !== preset) patch(master, nagBody(prio, preset, text, priv(master).uid));
+    else if (master.summary !== text.summary || master.description !== text.description) patch(master, text);
+  }
 }
 
 /** Mantiene el título del evento de revisión de hoy con lo que queda pendiente. */

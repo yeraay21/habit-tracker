@@ -2,10 +2,10 @@
 import * as sync from '../sync.js';
 import * as auth from '../auth.js';
 import * as store from '../store.js';
-import { itemsForDay, overdueTasks, pickNext } from '../model.js';
+import { itemsForDay, overdueTasks, pickNext, todoItems } from '../model.js';
 import { weekdayName, dayMonth, hm, relative, startOfDay } from '../dates.js';
 import { h } from './dom.js';
-import { itemRow, habitTile, syncChip } from './items.js';
+import { itemRow, habitTile, todoRow, syncChip } from './items.js';
 import { toggle, more } from './actions.js';
 import { pressable } from './dom.js';
 
@@ -56,6 +56,19 @@ export function renderToday(root) {
     root.append(section('Hábitos', pend ? `${pend} por hacer` : 'todos ✓', h('div', { class: 'habits' }, habits.map(habitTile))));
   }
 
+  // Pendientes sin fecha: las urgentes se ven siempre en Hoy; el resto, a un toque.
+  const todos = todoItems(v.events).open;
+  const urgent = todos.filter((t) => t.prio === 'high');
+  if (todos.length) {
+    const others = todos.length - urgent.length;
+    root.append(section(urgent.length ? 'Urgentes sin fecha' : 'Sin fecha', `${todos.length}`, [
+      urgent.length ? h('div', { class: 'list' }, urgent.map(todoRow)) : null,
+      h('a', { class: 'more-link', href: '#pendientes' }, urgent.length
+        ? (others ? `y ${others} pendiente${others > 1 ? 's' : ''} más →` : 'Ver pendientes →')
+        : `${todos.length} pendiente${todos.length > 1 ? 's' : ''} sin fecha →`),
+    ]));
+  }
+
   if (overdue.length) {
     root.append(section('Atrasadas', `${overdue.length}`, h('div', { class: 'list' }, overdue.map((i) => itemRow(i, { now })))));
   }
@@ -76,7 +89,7 @@ export function renderToday(root) {
       h('div', { class: 'list' }, done.map((i) => itemRow(i, { now })))));
   }
 
-  if (!items.length && !overdue.length) {
+  if (!items.length && !overdue.length && !todos.length) {
     root.append(h('div', { class: 'empty' }, 'Día vacío. Pulsa + para añadir una tarea o un hábito.'));
   }
 }

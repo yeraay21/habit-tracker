@@ -1,6 +1,7 @@
 // Hoja para crear/editar tareas y hábitos.
 import * as sync from '../sync.js';
-import { taskBody, habitBody, priv, cleanTitle, startOf, endOf, isAllDay, kindOf, parseRule } from '../model.js';
+import { taskBody, habitBody, todoBody, priv, cleanTitle, startOf, endOf, isAllDay, kindOf, parseRule, prioOf, PRIOS, NAG_PRESETS, NAG_DEFAULTS } from '../model.js';
+import * as store from '../store.js';
 import { ymd, hm, WEEK } from '../dates.js';
 import { h, sheet, toast } from './dom.js';
 
@@ -34,6 +35,7 @@ export function openEditor({ date, ev, kind } = {}) {
     perWeek: Number(p.perWeek) || 3,
     target: Number(p.target) || 1,
     unit: p.unit || '',
+    prio: ev && kindOf(ev) === 'todo' ? prioOf(ev) : 'med',
   };
 
   const body = h('div');
@@ -42,7 +44,11 @@ export function openEditor({ date, ev, kind } = {}) {
   function save() {
     if (!st.title.trim()) { toast('Ponle un título'); return; }
     const remind = st.remind === '' ? null : Number(st.remind);
-    if (st.kind === 'task') {
+    if (st.kind === 'todo') {
+      const b = todoBody({ title: st.title, prio: st.prio, date: editing ? ymd(startOf(ev)) : null }, p);
+      if (editing) sync.patch(ev, b); else sync.create(b);
+      toast(editing ? 'Pendiente guardada' : 'Pendiente creada');
+    } else if (st.kind === 'task') {
       const b = taskBody({ title: st.title, date: st.date, time: st.time, duration: st.duration, remind }, p);
       if (editing) sync.patch(ev, b); else sync.create(b);
       toast(editing ? 'Tarea guardada' : 'Tarea creada');
@@ -67,15 +73,15 @@ export function openEditor({ date, ev, kind } = {}) {
   function render() {
     const focused = document.activeElement?.dataset?.f;
     const parts = [
-      h('h2', { class: 'sheet-h' }, editing ? (st.kind === 'task' ? 'Editar tarea' : 'Editar hábito') : 'Añadir'),
-      editing ? null : seg([['task', 'Tarea'], ['habit', 'Hábito']], st.kind, (k) => { st.kind = k; render(); }),
+      h('h2', { class: 'sheet-h' }, editing ? { task: 'Editar tarea', habit: 'Editar hábito', todo: 'Editar pendiente' }[st.kind] : 'Añadir'),
+      editing ? null : seg([['task', 'Tarea'], ['todo', 'Sin fecha'], ['habit', 'Hábito']], st.kind, (k) => { st.kind = k; render(); }),
       field('Título', h('input', {
         class: 'big', 'data-f': 'title', value: st.title, maxlength: 120, enterkeyhint: 'done', autocomplete: 'off',
-        placeholder: st.kind === 'task' ? 'p. ej. Enviar memoria del TFG' : 'p. ej. CVs enviados',
+        placeholder: { task: 'p. ej. Enviar memoria del TFG', habit: 'p. ej. CVs enviados', todo: 'p. ej. Renovar el DNI' }[st.kind],
         oninput: (e) => { st.title = e.target.value; },
         onkeydown: (e) => { if (e.key === 'Enter') save(); },
       })),
-      st.kind === 'task' ? taskFields() : habitFields(),
+      st.kind === 'task' ? taskFields() : st.kind === 'todo' ? todoFields() : habitFields(),
       h('div', { class: 'sheet-actions' },
         h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => s.close() }, 'Cancelar'),
         h('button', { class: 'btn btn-primary', type: 'button', onclick: save }, 'Guardar')),
@@ -93,7 +99,22 @@ export function openEditor({ date, ev, kind } = {}) {
       st.time ? h('div', { class: 'row2' },
         field('Duración', select(DURATIONS.map((d) => [String(d), d < 60 ? `${d} min` : `${d / 60} h`.replace('.5', ',5')]), String(st.duration), (v) => { st.duration = Number(v); })),
         field('Aviso', select(REMINDERS.map((r) => [r.v, r.label]), String(st.remind), (v) => { st.remind = v; })))
-        : h('p', { class: 'hint' }, 'Sin hora: aparece en "Hoy" y en la revisión nocturna, sin aviso propio.'),
+        : h('p', { class: 'hint' }, 'Sin hora: aparece en "Hoy" y el móvil te la recuerda varias veces ese día (📌 resumen del día, configurable en Ajustes).'),
+    ];
+  }
+
+  function todoFields() {
+    const conf = { ...NAG_DEFAULTS, ...(store.getSettings().nag || {}) };
+    const preset = NAG_PRESETS[conf[st.prio]] || NAG_PRESETS.off;
+    return [
+      h('span', { class: 'eyebrow', style: { display: 'block', margin: '0 2px 6px' } }, 'Prioridad'),
+      h('div', { class: 'seg prio-seg' }, PRIOS.map((x) => h('button', {
+        type: 'button', class: x.id === st.prio ? 'on' : '', 'data-prio': x.id, 'aria-pressed': String(x.id === st.prio),
+        onclick: () => { st.prio = x.id; render(); },
+      }, x.label))),
+      h('p', { class: 'hint', style: { marginTop: '0' } }, preset.times.length
+        ? `Sin fecha. El móvil te la recordará: ${preset.label.toLowerCase()} (${preset.times.join(', ')}) hasta que la marques.`
+        : 'Sin fecha y sin avisos para esta prioridad (se cambia en Ajustes).'),
     ];
   }
 

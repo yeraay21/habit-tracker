@@ -42,6 +42,23 @@ export function itemRow(it, { now = new Date(), showDate = false } = {}) {
   return pressable(row, () => toggle(it), () => more(it));
 }
 
+const DAY = 86400e3;
+/** Fila de una pendiente sin fecha: color según prioridad y cuánto lleva esperando. */
+export function todoRow(it) {
+  const age = Math.floor((Date.now() - it.since) / DAY);
+  const meta = [h('span', { class: 'tag prio' }, { high: 'Alta', med: 'Media', low: 'Baja' }[it.prio])];
+  if (!it.done && age >= 2) meta.push(h('span', { class: age >= 7 ? 'old' : '' }, `lleva ${age} días`));
+  if (it.done && it.doneAt) meta.push(h('span', null, `hecha ${relative(it.doneAt)}`));
+  if (it.pending) meta.push(h('span', { class: 'tag sync', title: 'Pendiente de sincronizar' }, '⟳'));
+  const row = h('button', { class: `row todo${it.done ? ' done' : ''}`, 'data-prio': it.prio, type: 'button' },
+    h('span', { class: 'check' }, svg(ICON.check)),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-title' }, it.title),
+      h('div', { class: 'row-meta' }, meta)),
+  );
+  return pressable(row, () => toggle(it), () => more(it));
+}
+
 /** Anillo de progreso para hábitos. */
 function ring(it) {
   const r = 17;

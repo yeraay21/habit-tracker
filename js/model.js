@@ -8,6 +8,8 @@
 //   rem                    minutos de aviso antes ('' = sin aviso)
 //   hábitos: freq='daily'|'days'|'weekly', days='MO,WE', perWeek='3', target='2', unit='CVs'
 //   estado (tarea o cada ocurrencia de un hábito): done='1'|'0', doneAt, count, touched='1'
+//   pendientes sin fecha: kind='todo', prio='high'|'med'|'low', open='1' mientras no esté hecha, since
+//   avisos de pendientes: kind='nag', prio, sig (frecuencia con la que se creó)
 import { CONFIG } from '../config.js';
 import { ymd, parseYmd, addDays, startOfDay, startOfWeek, fmtLocal, BYDAY } from './dates.js';
 
@@ -171,6 +173,134 @@ export function reviewBody(time) {
 }
 export const reviewTimeBody = (master, time) => timeRange(ymd(startOf(master)), time, 15);
 
+// ---------- pendientes sin fecha y sus avisos ----------
+
+export const PRIOS = [
+  { id: 'high', label: 'Alta', icon: '🔴', noun: ['urgente', 'urgentes'] },
+  { id: 'med', label: 'Media', icon: '🟠', noun: ['pendiente', 'pendientes'] },
+  { id: 'low', label: 'Baja', icon: '🔵', noun: ['sin prisa', 'sin prisa'] },
+];
+export const prioOf = (ev) => (PRIOS.some((x) => x.id === priv(ev).prio) ? priv(ev).prio : 'med');
+
+/**
+ * Frecuencias de aviso. Un solo evento diario a la última hora, con un aviso por cada hora
+ * de la lista (Google admite hasta 5 avisos por evento). Cambia aquí las horas a tu gusto.
+ */
+export const NAG_PRESETS = {
+  5: { label: '5 al día (cada 2,5 h)', times: ['10:00', '12:30', '15:00', '17:30', '20:00'], every: 1 },
+  3: { label: '3 al día', times: ['10:00', '15:00', '20:00'], every: 1 },
+  2: { label: '2 al día', times: ['11:00', '19:00'], every: 1 },
+  1: { label: '1 al día', times: ['19:00'], every: 1 },
+  d3: { label: 'Cada 3 días', times: ['19:00'], every: 3 },
+  w: { label: 'Una vez por semana', times: ['19:00'], every: 7 },
+  off: { label: 'Sin avisos', times: [], every: 1 },
+};
+export const NAG_DEFAULTS = { high: '5', med: '2', low: 'd3', digest: '3' };
+
+/** Texto del resumen de un día: tareas sin hora (y atrasadas) que siguen sin hacer. */
+export function digestText(tasks, url) {
+  const names = tasks.map((t) => (t.late ? `⚠ ${t.title}` : t.title));
+  let summary = `📌 ${names.length} sin hacer: ${names.join(', ')}`;
+  if (summary.length > 110) summary = `${summary.slice(0, 107)}…`;
+  return { summary, description: `Tareas de este día sin hora (⚠ = atrasada):\n${names.map((n) => `• ${n}`).join('\n')}\n\nMarcarlas en Tracker: ${url}` };
+}
+
+/** Evento suelto de un día concreto que avisa varias veces de sus tareas sin hora. */
+export function digestBody(date, presetKey, text, prevUid) {
+  const pr = NAG_PRESETS[presetKey];
+  const mins = (t) => { const [hh, mm] = t.split(':').map(Number); return hh * 60 + mm; };
+  const last = pr.times[pr.times.length - 1];
+  return {
+    ...text,
+    ...timeRange(date, last, 10),
+    transparency: 'transparent',
+    reminders: { useDefault: false, overrides: pr.times.map((t) => ({ method: 'popup', minutes: mins(last) - mins(t) })) },
+    extendedProperties: { private: { trk: '1', kind: 'digest', sig: String(presetKey), uid: prevUid || uid() } },
+  };
+}
+
+/** f = { title, prio, date } — se guarda como evento de día completo (el día en que se creó). */
+export function todoBody(f, prev = {}) {
+  const today = ymd(new Date());
+  const p = {
+    done: '0',
+    since: today,
+    ...prev,
+    trk: '1',
+    kind: 'todo',
+    uid: prev.uid || uid(),
+    prio: f.prio || 'med',
+    open: prev.done === '1' ? '0' : '1',
+    rem: '',
+  };
+  return {
+    summary: summaryFor(f.title.trim(), p),
+    description: 'Pendiente sin fecha de Tracker.',
+    ...dayRange(f.date || today),
+    transparency: 'transparent',
+    reminders: { useDefault: false, overrides: [] },
+    extendedProperties: { private: p },
+  };
+}
+
+/** Al hacerla se mueve a hoy: así queda en el calendario el día en que la terminaste. */
+export function todoDonePatch(ev, done) {
+  const p = { ...priv(ev), done: done ? '1' : '0', open: done ? '0' : '1', doneAt: done ? new Date().toISOString() : '', touched: '1' };
+  return { summary: summaryFor(cleanTitle(ev), p), ...dayRange(ymd(new Date())), extendedProperties: { private: p } };
+}
+
+export const prioPatch = (ev, prio) => ({ extendedProperties: { private: { ...priv(ev), prio } } });
+
+/** Convierte una pendiente en tarea normal de un día concreto (sin hora). */
+export function todoToTaskPatch(ev, date) {
+  return taskBody({ title: cleanTitle(ev), date, time: '', duration: 30, remind: null }, { ...priv(ev), open: '0', done: '0' });
+}
+
+/** Pendientes abiertas (por prioridad y antigüedad) y hechas (las más recientes primero). */
+export function todoItems(events) {
+  const order = { high: 0, med: 1, low: 2 };
+  const open = [];
+  const done = [];
+  for (const ev of Object.values(events)) {
+    if (ev.status === 'cancelled' || kindOf(ev) !== 'todo') continue;
+    const p = priv(ev);
+    const it = {
+      ev, key: ev._key, kind: 'todo', tracker: true, allDay: true,
+      done: p.done === '1', prio: prioOf(ev), title: displayTitle(ev),
+      start: startOf(ev), end: endOf(ev), since: p.since ? parseYmd(p.since) : startOf(ev),
+      doneAt: p.doneAt ? new Date(p.doneAt) : null, pending: !!ev._pending,
+    };
+    (it.done ? done : open).push(it);
+  }
+  open.sort((a, b) => (order[a.prio] - order[b.prio]) || (a.since - b.since) || a.title.localeCompare(b.title, 'es'));
+  done.sort((a, b) => (b.doneAt || b.start) - (a.doneAt || a.start));
+  return { open, done };
+}
+
+/** Texto del aviso de una prioridad: "🔴 3 urgentes: A, B, C". */
+export function nagText(prio, todos, url) {
+  const pr = PRIOS.find((x) => x.id === prio);
+  const names = todos.map((t) => t.title);
+  let summary = `${pr.icon} ${names.length} ${pr.noun[names.length === 1 ? 0 : 1]}: ${names.join(', ')}`;
+  if (summary.length > 110) summary = `${summary.slice(0, 107)}…`;
+  return { summary, description: `Pendientes de prioridad ${pr.label.toLowerCase()}:\n${names.map((n) => `• ${n}`).join('\n')}\n\nMarcarlas en Tracker: ${url}#pendientes` };
+}
+
+/** Evento repetido que avisa de las pendientes de una prioridad. text = nagText(...) */
+export function nagBody(prio, presetKey, text, prevUid) {
+  const pr = NAG_PRESETS[presetKey];
+  const mins = (t) => { const [hh, mm] = t.split(':').map(Number); return hh * 60 + mm; };
+  const last = pr.times[pr.times.length - 1];
+  return {
+    ...text,
+    ...timeRange(ymd(new Date()), last, 10),
+    recurrence: [`RRULE:FREQ=DAILY${pr.every > 1 ? `;INTERVAL=${pr.every}` : ''}`],
+    transparency: 'transparent',
+    reminders: { useDefault: false, overrides: pr.times.map((t) => ({ method: 'popup', minutes: mins(last) - mins(t) })) },
+    extendedProperties: { private: { trk: '1', kind: 'nag', prio, sig: String(presetKey), uid: prevUid || uid() } },
+  };
+}
+
 // ---------- cambios de estado ----------
 
 export function donePatch(ev, done) {
@@ -268,7 +398,7 @@ export function itemsForDay(events, day, localDone = {}) {
   for (const ev of Object.values(events)) {
     if (ev.status === 'cancelled' || !onDay(ev, day)) continue;
     const kind = kindOf(ev);
-    if (kind === 'review') continue;
+    if (kind === 'review' || kind === 'nag' || kind === 'digest' || kind === 'todo') continue; // las pendientes tienen su propia vista
     const tracker = isTracker(ev);
     const it = {
       ev,

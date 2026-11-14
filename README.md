@@ -134,6 +134,14 @@ Si el login en ventana emergente no se abre en la app instalada, en Ajustes camb
 
 Ajustes → **Exportar JSON** descarga tus tareas, hábitos y su historial. **Importar JSON** los recrea en Tracker sin duplicar lo que ya existe.
 
+## 8. Pendientes sin fecha y avisos
+
+- Pestaña **Pendientes**: tareas generales sin fecha con prioridad alta, media o baja. Un toque las marca; mantener pulsado cambia la prioridad, las pasa a hoy o a mañana, las edita o las borra.
+- Mientras haya pendientes abiertas, el calendario Tracker tiene un evento repetido por prioridad ("🔴 2 urgentes: …") que avisa más o menos veces: por defecto alta 5 al día, media 2 al día, baja cada 3 días.
+- Las tareas **con fecha pero sin hora** (y las atrasadas) avisan con un resumen del día ("📌 3 sin hacer: …"), por defecto a las 10:00, 15:00 y 20:00.
+- Todo se ajusta en Ajustes → **Avisos de pendientes**. Las horas de cada frecuencia están en `NAG_PRESETS` (`js/model.js`).
+- Los avisos son notificaciones de Google Calendar. Si pasan desapercibidas, en Android: Ajustes → Aplicaciones → Calendar → Notificaciones, activa sonido, vibración y "mostrar en pantalla", y quita a Calendar la optimización de batería.
+
 ---
 
 Para la arquitectura, el modelo de datos y las decisiones de diseño, consulta [`CLAUDE.md`](CLAUDE.md).

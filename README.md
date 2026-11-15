@@ -3,6 +3,7 @@
 PWA personal de hábitos y tareas integrada con Google Calendar. La pantalla principal es **Hoy**: arriba, lo siguiente que toca; debajo, los hábitos, la agenda (incluidos los bloques `[Plan]`) y las tareas, todo marcable con un toque. Las tareas y hábitos se guardan como eventos en un calendario propio, **Tracker**, así que los avisos llegan por Google Calendar aunque la app esté cerrada.
 
 - Sin backend, sin dependencias y sin paso de compilación: HTML, CSS y JavaScript (módulos ES).
+- Opcional: notificaciones propias con botones "Hecha" y "Posponer" que insisten hasta que marcas la tarea (sección 9; necesita un Cloudflare Worker gratuito).
 - Funciona sin conexión: muestra lo último sincronizado, deja marcar y crear cosas y lo sube al volver la red.
 - Solo escribe en el calendario "Tracker". Los demás calendarios los lee sin poder modificarlos, y el propio permiso de Google lo impide.
 
@@ -141,6 +142,62 @@ Ajustes → **Exportar JSON** descarga tus tareas, hábitos y su historial. **Im
 - Las tareas **con fecha pero sin hora** (y las atrasadas) avisan con un resumen del día ("📌 3 sin hacer: …"), por defecto a las 10:00, 15:00 y 20:00.
 - Todo se ajusta en Ajustes → **Avisos de pendientes**. Las horas de cada frecuencia están en `NAG_PRESETS` (`js/model.js`).
 - Los avisos son notificaciones de Google Calendar. Si pasan desapercibidas, en Android: Ajustes → Aplicaciones → Calendar → Notificaciones, activa sonido, vibración y "mostrar en pantalla", y quita a Calendar la optimización de batería.
+
+## 9. Notificaciones propias de Tracker (push)
+
+Opcional. Con esto los avisos los envía la propia app, no Google Calendar: llevan los botones **✓ Hecha** y **Posponer**, insisten hasta que marcas la tarea y los de prioridad alta vuelven a salir si los quitas. Para que lleguen con la app cerrada hace falta un pequeño servidor que los envíe: un **Cloudflare Worker gratuito** que es tuyo (`push/worker.js`, sin dependencias).
+
+### 9.1 Desplegar el servidor (una sola vez, ~15 min)
+
+Requisito: Node.js. No hace falta tarjeta.
+
+1. Crea una cuenta gratuita en <https://dash.cloudflare.com/sign-up>.
+2. En una terminal, dentro de la carpeta `push/`:
+   ```bash
+   npx wrangler login
+   ```
+   ```bash
+   npx wrangler kv namespace create KV
+   ```
+3. El segundo comando imprime un `id`. Pégalo en `push/wrangler.toml`, en la línea `id = "PEGA_AQUI_EL_ID"` (no es un secreto: puede subirse al repositorio).
+4. Despliega:
+   ```bash
+   npx wrangler deploy
+   ```
+   La primera vez te pedirá elegir un subdominio `workers.dev`. Al terminar imprime la URL del servidor, del tipo `https://tracker-push.TU-CUENTA.workers.dev`. Si la abres en el navegador debe responder `{"ok":true,"app":"tracker-push"}`.
+
+### 9.2 Activarlas en el móvil
+
+1. Sube los cambios de la app (`git push`) y ábrela dos veces para que cargue la versión nueva.
+2. **Ajustes → Notificaciones de Tracker**: pega la URL del servidor → **Activar notificaciones** → acepta el permiso.
+3. Pulsa **Enviar prueba**: debe llegar una notificación en unos segundos.
+4. En Android: Ajustes → Aplicaciones → **Chrome** → Batería → **Sin restricciones**. Si no, Realme retrasa los avisos. Mantén pulsada una notificación de Tracker para elegir su sonido.
+5. Cuando compruebes que te llegan bien, desmarca **Mantener también los avisos de Google Calendar** para no recibirlos por duplicado.
+
+La **clave** que aparece en Ajustes se genera sola: el servidor se queda con la primera que recibe y rechaza cualquier otra. Para usar un segundo dispositivo, copia la URL y la clave del primero (Ajustes → "Usar en otro dispositivo").
+
+### 9.3 Qué avisa y cómo se personaliza
+
+| Aviso | Por defecto |
+|---|---|
+| 🔴 🟠 🔵 Pendientes sin fecha, por prioridad | cada 2 h / cada 6 h / una vez al día |
+| 📌 Tareas de hoy sin hora y atrasadas | cada 2 h |
+| ⏰ ▶ Tareas y hábitos con hora | el aviso que elegiste y otro al empezar |
+| ⚠ Tareas con hora que se te pasan | cada 30 min hasta que la marcas o la mueves |
+| 🔁 Hábitos sin hora | cada 2 h a partir de las 18:00 |
+
+- Todo se cambia en Ajustes: insistencia de cada tipo, horas de silencio (23:00–9:00), qué avisos reaparecen al quitarlos, duración de "Posponer" y si la prioridad baja suena.
+- Cada tarea o pendiente puede tener su **insistencia propia** (campo "Insistencia de las notificaciones" al editarla), o "No insistir".
+- Si solo hay una tarea en el aviso, lleva el botón **✓ Hecha**, que abre la app y la marca. Si hay varias, muestra la lista y abre la pantalla correspondiente.
+- La app sube el plan de avisos de los próximos 7 días cada vez que cambias algo, así que siguen llegando aunque no la abras.
+
+### 9.4 Límites y privacidad
+
+- Una web no puede crear notificaciones fijas de verdad ni elegir un sonido distinto por prioridad. Las que "vuelven a salir" lo hacen al deslizarlas, y el servidor insiste igualmente.
+- Los títulos de tus tareas se guardan en tu Worker de Cloudflare (hace falta para poder mostrarlos) y viajan cifrados hasta el móvil.
+- El plan gratuito de Cloudflare sobra para un solo usuario (un cron por minuto y unas pocas escrituras al día).
+- Para empezar de cero (clave perdida): `npx wrangler kv key delete auth --binding KV --remote` y vuelve a activar las notificaciones.
+- Probar sin desplegar: `node tools/push-local.mjs` y usa `http://localhost:8787` como URL del servidor en la app abierta en `http://localhost:8080`.
 
 ---
 

@@ -3,6 +3,7 @@ import * as sync from '../sync.js';
 import { taskBody, habitBody, todoBody, priv, cleanTitle, startOf, endOf, isAllDay, kindOf, parseRule, prioOf, PRIOS, NAG_PRESETS, NAG_DEFAULTS } from '../model.js';
 import * as store from '../store.js';
 import { ymd, hm, WEEK } from '../dates.js';
+import { EVERY } from '../pushplan.js';
 import { h, sheet, toast } from './dom.js';
 
 const REMINDERS = [
@@ -36,7 +37,9 @@ export function openEditor({ date, ev, kind } = {}) {
     target: Number(p.target) || 1,
     unit: p.unit || '',
     prio: ev && kindOf(ev) === 'todo' ? prioOf(ev) : 'med',
+    nag: p.nagm ?? '',
   };
+  const pushOn = !!store.getSettings().push?.on;
 
   const body = h('div');
   const s = sheet(body);
@@ -45,11 +48,11 @@ export function openEditor({ date, ev, kind } = {}) {
     if (!st.title.trim()) { toast('Ponle un título'); return; }
     const remind = st.remind === '' ? null : Number(st.remind);
     if (st.kind === 'todo') {
-      const b = todoBody({ title: st.title, prio: st.prio, date: editing ? ymd(startOf(ev)) : null }, p);
+      const b = todoBody({ title: st.title, prio: st.prio, nag: st.nag, date: editing ? ymd(startOf(ev)) : null }, p);
       if (editing) sync.patch(ev, b); else sync.create(b);
       toast(editing ? 'Pendiente guardada' : 'Pendiente creada');
     } else if (st.kind === 'task') {
-      const b = taskBody({ title: st.title, date: st.date, time: st.time, duration: st.duration, remind }, p);
+      const b = taskBody({ title: st.title, date: st.date, time: st.time, duration: st.duration, remind, nag: st.nag }, p);
       if (editing) sync.patch(ev, b); else sync.create(b);
       toast(editing ? 'Tarea guardada' : 'Tarea creada');
     } else {
@@ -91,6 +94,13 @@ export function openEditor({ date, ev, kind } = {}) {
     if (f) setTimeout(() => f.focus(), focused ? 0 : 60);
   }
 
+  /** Insistencia propia de las notificaciones de este elemento (solo con el push activado). */
+  function nagField() {
+    if (!pushOn) return null;
+    const opts = [['', 'Según Ajustes'], ['0', 'No insistir'], ...EVERY.filter(([m]) => m > 0 && m <= 1440).map(([m, l]) => [String(m), l])];
+    return field('Insistencia de las notificaciones', select(opts, String(st.nag), (v) => { st.nag = v; }));
+  }
+
   function taskFields() {
     return [
       h('div', { class: 'row2' },
@@ -100,6 +110,7 @@ export function openEditor({ date, ev, kind } = {}) {
         field('Duración', select(DURATIONS.map((d) => [String(d), d < 60 ? `${d} min` : `${d / 60} h`.replace('.5', ',5')]), String(st.duration), (v) => { st.duration = Number(v); })),
         field('Aviso', select(REMINDERS.map((r) => [r.v, r.label]), String(st.remind), (v) => { st.remind = v; })))
         : h('p', { class: 'hint' }, 'Sin hora: aparece en "Hoy" y el móvil te la recuerda varias veces ese día (📌 resumen del día, configurable en Ajustes).'),
+      nagField(),
     ];
   }
 
@@ -112,9 +123,12 @@ export function openEditor({ date, ev, kind } = {}) {
         type: 'button', class: x.id === st.prio ? 'on' : '', 'data-prio': x.id, 'aria-pressed': String(x.id === st.prio),
         onclick: () => { st.prio = x.id; render(); },
       }, x.label))),
-      h('p', { class: 'hint', style: { marginTop: '0' } }, preset.times.length
+      h('p', { class: 'hint', style: { marginTop: '0' } }, pushOn
+        ? 'Sin fecha. Tracker te la recordará con notificaciones hasta que la marques (insistencia por prioridad en Ajustes).'
+        : preset.times.length
         ? `Sin fecha. El móvil te la recordará: ${preset.label.toLowerCase()} (${preset.times.join(', ')}) hasta que la marques.`
         : 'Sin fecha y sin avisos para esta prioridad (se cambia en Ajustes).'),
+      nagField(),
     ];
   }
 

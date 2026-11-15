@@ -401,11 +401,17 @@ function scheduleReview() {
  * varios avisos, "📌 2 sin hacer: …". Se deja escrito por adelantado para que avise aunque
  * no abras la app; el de hoy incluye además las atrasadas.
  */
+/** Con las notificaciones propias activas se pueden apagar los avisos repetidos de Calendar. */
+function calendarNags() {
+  const p = store.getSettings().push;
+  return !(p?.on && p.keepCal === false);
+}
+
 function updateDigests() {
   if (auth.status() !== 'signedIn' || !server.lastSync) return;
   const v = getView();
   const key = String({ ...NAG_DEFAULTS, ...(store.getSettings().nag || {}) }.digest);
-  const preset = NAG_PRESETS[key]?.every === 1 && NAG_PRESETS[key].times.length ? key : 'off';
+  const preset = calendarNags() && NAG_PRESETS[key]?.every === 1 && NAG_PRESETS[key].times.length ? key : 'off';
   const today = startOfDay(new Date());
   const existing = {};
   for (const ev of Object.values(v.events)) {
@@ -450,7 +456,7 @@ function updateNags() {
     const [master, ...dupes] = Object.values(v.masters).filter((m) => priv(m).kind === 'nag' && priv(m).prio === prio);
     dupes.forEach((d) => remove(d.id));
     const list = open.filter((t) => t.prio === prio);
-    const preset = NAG_PRESETS[conf[prio]] ? String(conf[prio]) : 'off';
+    const preset = calendarNags() && NAG_PRESETS[conf[prio]] ? String(conf[prio]) : 'off';
     if (!list.length || preset === 'off') {
       if (master) remove(master.id);
       continue;

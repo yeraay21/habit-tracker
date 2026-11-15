@@ -4,6 +4,8 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { exportBackup, importBackup } from '../backup.js';
 import { reviewTimeBody, PRIOS, NAG_PRESETS, NAG_DEFAULTS } from '../model.js';
+import * as push from '../push.js';
+import { pushConf, EVERY } from '../pushplan.js';
 import { CONFIG } from '../../config.js';
 import { h, toast } from './dom.js';
 import { syncChip } from './items.js';
@@ -19,6 +21,7 @@ export function renderSettings(root) {
     accountCard(st),
     store.DEMO ? null : credentialsCard(s),
     calendarsCard(s),
+    pushCard(s),
     nagCard(s),
     reviewCard(s),
     backupCard(),
@@ -151,11 +154,109 @@ function calendarsCard(s) {
   return card;
 }
 
+/** Notificaciones propias (push): activarlas y elegir cuánto insiste cada tipo de aviso. */
+function pushCard(s) {
+  const st = push.state();
+  const card = h('section', { class: 'card' }, h('h3', null, 'Notificaciones de Tracker'));
+  if (st === 'unsupported') {
+    card.append(h('p', { class: 'muted' }, 'Este navegador no admite notificaciones push. En Android, usa Chrome con la app instalada.'));
+    return card;
+  }
+
+  if (st !== 'on') {
+    let url = s.push?.url || '';
+    let key = s.push?.key || push.newKey();
+    const btn = h('button', {
+      class: 'btn btn-primary btn-block', type: 'button',
+      onclick: async () => {
+        btn.disabled = true;
+        try {
+          await push.enable(url, key.trim());
+          toast('Notificaciones activadas');
+        } catch (e) {
+          toast(e.message, 5000);
+        }
+        rerender();
+      },
+    }, 'Activar notificaciones');
+    card.append(...[
+      h('p', null, 'Avisos de la propia app, con los botones "Hecha" y "Posponer", que insisten hasta que marcas la tarea. Los envía tu servidor de avisos gratuito (pasos en el README, sección 9).'),
+      st === 'blocked' ? h('p', { style: { color: 'var(--warn)' } }, 'El permiso de notificaciones está retirado. Vuelve a activarlas.') : null,
+      h('label', { class: 'field' }, h('span', null, 'URL del servidor de avisos'),
+        h('input', { value: url, autocomplete: 'off', spellcheck: 'false', inputmode: 'url', placeholder: 'https://tracker-push.tu-cuenta.workers.dev', oninput: (e) => { url = e.target.value; } })),
+      h('label', { class: 'field' }, h('span', null, 'Clave'),
+        h('input', { value: key, autocomplete: 'off', spellcheck: 'false', oninput: (e) => { key = e.target.value; } })),
+      h('p', { class: 'hint' }, 'La clave se genera sola y el servidor se queda con la primera que recibe. En un segundo dispositivo, pega aquí la del primero.'),
+      btn,
+    ].filter(Boolean));
+    return card;
+  }
+
+  const conf = pushConf(s);
+  const set = (patch) => {
+    store.updateSettings({ push: { ...(store.getSettings().push || {}), ...patch } });
+    push.schedule();
+    if ('keepCal' in patch) sync.refresh();
+  };
+  const every = (label, k, max = 4320) => h('label', { class: 'field' }, h('span', null, label),
+    h('select', { value: String(conf[k]), onchange: (e) => set({ [k]: Number(e.target.value) }) },
+      EVERY.filter(([m]) => m <= max).map(([m, l]) => h('option', { value: String(m) }, l))));
+  const time = (value, onSet) => h('input', { class: 'input', type: 'time', value, style: { width: '130px', background: 'var(--bg-2)' }, onchange: (e) => { if (e.target.value) onSet(e.target.value); } });
+  const check = (label, k) => h('label', { class: 'check-line' },
+    h('input', { type: 'checkbox', checked: !!conf[k], onchange: (e) => set({ [k]: e.target.checked }) }), label);
+  const last = push.lastUpload();
+  const info = !last ? 'Activadas · subiendo los avisos…'
+    : last.ok ? `Activadas · ${last.notes} avisos programados · actualizado ${new Date(last.at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}`
+      : `Activadas, pero no se pudo actualizar: ${last.err}`;
+
+  card.append(
+    h('div', { class: 'status-line', style: last && !last.ok ? { color: 'var(--warn)' } : null }, info),
+    h('div', { class: 'btn-row', style: { marginBottom: '16px' } },
+      h('button', {
+        class: 'btn btn-sm', type: 'button',
+        onclick: async () => {
+          try { await push.test(); toast('Prueba enviada: debería llegar en unos segundos', 4000); } catch (e) { toast(e.message, 5000); }
+        },
+      }, 'Enviar prueba'),
+      h('button', {
+        class: 'btn btn-sm btn-danger', type: 'button',
+        onclick: async () => { await push.disable(); toast('Notificaciones desactivadas'); rerender(); },
+      }, 'Desactivar')),
+    h('span', { class: 'eyebrow', style: { display: 'block', margin: '0 2px 10px' } }, 'Cuánto insiste hasta que la marcas'),
+    ...PRIOS.map((p) => every(`${p.icon} Pendientes de prioridad ${p.label.toLowerCase()}`, p.id)),
+    every('📌 Tareas de hoy sin hora y atrasadas', 'day', 1440),
+    every('⚠ Tareas con hora que se te pasan', 'late', 360),
+    every('🔁 Hábitos sin hora', 'habit', 360),
+    h('div', { class: 'field' }, h('span', null, 'Los hábitos empiezan a avisar a las'), time(conf.habitFrom, (v) => set({ habitFrom: v }))),
+    h('div', { class: 'field' }, h('span', null, 'Horas de silencio (de … a …)'),
+      h('div', { class: 'btn-row' },
+        time(conf.quiet[0], (v) => set({ quiet: [v, pushConf(store.getSettings()).quiet[1]] })),
+        time(conf.quiet[1], (v) => set({ quiet: [pushConf(store.getSettings()).quiet[0], v] })))),
+    h('label', { class: 'field' }, h('span', null, 'Avisos que vuelven a salir si los quitas'),
+      h('select', { value: conf.sticky, onchange: (e) => set({ sticky: e.target.value }) },
+        h('option', { value: 'off' }, 'Ninguno'),
+        h('option', { value: 'high' }, 'Solo prioridad alta'),
+        h('option', { value: 'all' }, 'Todos los que insisten'))),
+    h('label', { class: 'field' }, h('span', null, 'Botón "Posponer"'),
+      h('select', { value: String(conf.snooze), onchange: (e) => set({ snooze: Number(e.target.value) }) },
+        [[0, 'Sin botón'], [15, '15 min'], [30, '30 min'], [60, '1 h'], [120, '2 h'], [180, '3 h']].map(([m, l]) => h('option', { value: String(m) }, l)))),
+    check('Prioridad baja sin sonido', 'lowSilent'),
+    check('Mantener también los avisos de Google Calendar', 'keepCal'),
+    h('p', { class: 'hint', style: { margin: '6px 2px 12px' } }, 'Deja los de Calendar hasta comprobar que estos te llegan bien; después desmárcalo para no recibirlos por duplicado (los avisos de tareas con hora y la revisión nocturna de Calendar se mantienen).'),
+    h('p', { class: 'hint', style: { margin: '0 2px 12px' } }, 'Si llegan tarde o no llegan: en Android, Ajustes → Aplicaciones → Chrome → Batería → "Sin restricciones", y comprueba que las notificaciones de Tracker tienen sonido.'),
+    h('details', null,
+      h('summary', { class: 'muted', style: { cursor: 'pointer' } }, 'Usar en otro dispositivo'),
+      h('p', { class: 'hint', style: { margin: '10px 2px 6px' } }, 'Pega allí esta URL y esta clave:'),
+      h('div', { class: 'copy-box mono', style: { wordBreak: 'break-all' } }, s.push.url, h('br'), s.push.key)),
+  );
+  return card;
+}
+
 /** Cada cuánto avisa el móvil de las pendientes sin fecha, según su prioridad. */
 function nagCard(s) {
   const conf = { ...NAG_DEFAULTS, ...(s.nag || {}) };
   return h('section', { class: 'card' },
-    h('h3', null, 'Avisos de pendientes'),
+    h('h3', null, 'Avisos de Google Calendar'),
     h('p', null, 'Mientras tengas pendientes sin fecha abiertas, Google Calendar te avisa con la lista ("🔴 3 urgentes: …"). Elige la insistencia de cada prioridad.'),
     PRIOS.map((p) => h('label', { class: 'field' }, h('span', null, `${p.icon} Prioridad ${p.label.toLowerCase()}`),
       h('select', {

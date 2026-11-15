@@ -7,7 +7,8 @@ import { renderCalendar, selectedDate } from './ui/calendar.js';
 import { renderSettings } from './ui/settings.js';
 import { openEditor } from './ui/editor.js';
 import { renderTodos } from './ui/todos.js';
-import { todoItems } from './model.js';
+import * as push from './push.js';
+import { todoItems, priv, isTracker, kindOf, displayTitle, donePatch, todoDonePatch } from './model.js';
 import { toast } from './ui/dom.js';
 import { ymd } from './dates.js';
 
@@ -15,7 +16,19 @@ const views = { hoy: renderToday, pendientes: renderTodos, cal: renderCalendar, 
 const main = document.getElementById('view');
 let current = 'hoy';
 
+/** Botón "Hecha" de una notificación: marca el elemento y deja la app en su pantalla. */
+function doneFromNotification(key) {
+  const ev = sync.getView().events[key];
+  const todo = ev && kindOf(ev) === 'todo';
+  history.replaceState(null, '', todo ? '#pendientes' : '#hoy');
+  if (!ev || !isTracker(ev)) { toast('Esa tarea ya no está en la lista'); return; }
+  if (priv(ev).done === '1') { toast('Ya estaba hecha ✓'); return; }
+  sync.patch(ev, todo ? todoDonePatch(ev, true) : donePatch(ev, true));
+  toast(`Hecha ✓ · ${displayTitle(ev)}`, 3500);
+}
+
 function route() {
+  if (location.hash.startsWith('#hecha=')) doneFromNotification(decodeURIComponent(location.hash.slice(7)));
   const name = location.hash.slice(1) || 'hoy';
   if (name === 'nueva') { // atajo del icono en Android
     history.replaceState(null, '', '#hoy');
@@ -64,7 +77,11 @@ const scheduleRender = () => {
 };
 
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));
+    // Al tocar una notificación con la app ya abierta, el service worker dice a dónde ir.
+    navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'trk-nav') location.hash = e.data.hash; });
+  }
   if (store.DEMO) (await import('./mock.js')).install();
 
   try {
@@ -85,6 +102,7 @@ async function boot() {
   // Mantener "Hoy" al día (lo siguiente que toca cambia con la hora).
   setInterval(() => { if (current === 'hoy' && document.visibilityState === 'visible') scheduleRender(); }, 30_000);
   sync.start();
+  push.start();
 }
 
 boot();

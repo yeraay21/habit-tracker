@@ -10,6 +10,7 @@
 //   estado (tarea o cada ocurrencia de un hábito): done='1'|'0', doneAt, count, touched='1'
 //   pendientes sin fecha: kind='todo', prio='high'|'med'|'low', open='1' mientras no esté hecha, since
 //   avisos de pendientes: kind='nag', prio, sig (frecuencia con la que se creó)
+//   nagm                   insistencia propia de las notificaciones push, en minutos ('' = según Ajustes, '0' = no insistir)
 import { CONFIG } from '../config.js';
 import { ymd, parseYmd, addDays, startOfDay, startOfWeek, fmtLocal, BYDAY } from './dates.js';
 
@@ -105,7 +106,7 @@ function dayRange(date) {
 
 // ---------- construir eventos ----------
 
-/** f = { title, date, time?, duration, remind (min o null) } */
+/** f = { title, date, time?, duration, remind (min o null), nag? ('' | minutos) } */
 export function taskBody(f, prev = {}) {
   const timed = !!f.time;
   const p = {
@@ -115,6 +116,7 @@ export function taskBody(f, prev = {}) {
     kind: 'task',
     uid: prev.uid || uid(),
     rem: timed && f.remind != null ? String(f.remind) : '',
+    nagm: String(f.nag ?? prev.nagm ?? ''),
   };
   return {
     summary: summaryFor(f.title.trim(), p),
@@ -219,7 +221,7 @@ export function digestBody(date, presetKey, text, prevUid) {
   };
 }
 
-/** f = { title, prio, date } — se guarda como evento de día completo (el día en que se creó). */
+/** f = { title, prio, date, nag? } — se guarda como evento de día completo (el día en que se creó). */
 export function todoBody(f, prev = {}) {
   const today = ymd(new Date());
   const p = {
@@ -232,6 +234,7 @@ export function todoBody(f, prev = {}) {
     prio: f.prio || 'med',
     open: prev.done === '1' ? '0' : '1',
     rem: '',
+    nagm: String(f.nag ?? prev.nagm ?? ''),
   };
   return {
     summary: summaryFor(f.title.trim(), p),

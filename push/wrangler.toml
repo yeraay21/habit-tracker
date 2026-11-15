@@ -1,0 +1,12 @@
+# Configuración del Worker de avisos. Pasos en el README (sección 9).
+name = "tracker-push"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[triggers]
+crons = ["* * * * *"] # cada minuto
+
+[[kv_namespaces]]
+binding = "KV"
+id = "8ac4f1b51d6f4a9d84b5a24b9ef32426" # lo imprime: npx wrangler kv namespace create KV  (no es un secreto)

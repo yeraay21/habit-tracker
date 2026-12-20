@@ -2,6 +2,7 @@
 // Sirve para probar la app sin credenciales. Imita lo justo de la API real, incluida la
 // restricción de que solo se puede escribir en el calendario creado por la app.
 import * as gcal from './gcal.js';
+import * as drive from './drive.js';
 import * as store from './store.js';
 import { expandHabit, mergePatch, startOf, endOf } from './model.js';
 import { addDays, startOfDay, ymd } from './dates.js';
@@ -83,6 +84,7 @@ function virtualInstance(db, cal, id) {
 }
 
 export function install() {
+  installDrive();
   gcal.useMock(async (method, path, { query, body }) => {
     await new Promise((r) => setTimeout(r, 120));
     if (store.get('mockOffline')) throw new TypeError('Failed to fetch (sin conexión simulada)');
@@ -138,6 +140,36 @@ export function install() {
     }
     store.set(KEY, db);
     return clone(out);
+  });
+}
+
+/** Drive falso para las notas: un único archivo guardado en localStorage. */
+export function installDrive() {
+  const wait = () => new Promise((r) => setTimeout(r, 120));
+  const offline = () => { if (store.get('mockOffline')) throw new TypeError('Failed to fetch (sin conexión simulada)'); };
+  const file = () => store.get('mockdrive', null); // { id, name, modifiedTime, data }
+  drive.useMock({
+    async findFile(name) { await wait(); offline(); const f = file(); return f && f.name === name ? { id: f.id, modifiedTime: f.modifiedTime } : null; },
+    async readFile(id) {
+      await wait(); offline();
+      const f = file();
+      if (!f || f.id !== id) throw new gcal.ApiError(404, 'File not found');
+      return structuredClone(f.data);
+    },
+    async createFile(name, data) {
+      await wait(); offline();
+      const f = { id: `drv${Date.now()}`, name, modifiedTime: new Date().toISOString(), data };
+      store.set('mockdrive', f);
+      return { id: f.id, modifiedTime: f.modifiedTime };
+    },
+    async updateFile(id, data) {
+      await wait(); offline();
+      const f = file();
+      if (!f || f.id !== id) throw new gcal.ApiError(404, 'File not found');
+      Object.assign(f, { data, modifiedTime: new Date().toISOString() });
+      store.set('mockdrive', f);
+      return { id, modifiedTime: f.modifiedTime };
+    },
   });
 }
 

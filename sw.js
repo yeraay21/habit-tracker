@@ -2,7 +2,7 @@
 // Estrategia "stale-while-revalidate": sirve al instante lo que hay en caché y, en segundo
 // plano, descarga la versión nueva (se verá en la siguiente apertura).
 // Sube VERSION cuando añadas o renombres archivos de la lista ASSETS.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `tracker-${VERSION}`;
 const FONTS = 'tracker-fonts';
 const ASSETS = [
@@ -15,9 +15,11 @@ const ASSETS = [
   './js/auth.js',
   './js/backup.js',
   './js/dates.js',
+  './js/drive.js',
   './js/gcal.js',
   './js/mock.js',
   './js/model.js',
+  './js/notes.js',
   './js/push.js',
   './js/pushplan.js',
   './js/store.js',
@@ -27,6 +29,8 @@ const ASSETS = [
   './js/ui/dom.js',
   './js/ui/editor.js',
   './js/ui/items.js',
+  './js/ui/note.js',
+  './js/ui/notes.js',
   './js/ui/settings.js',
   './js/ui/today.js',
   './js/ui/todos.js',

@@ -3,6 +3,7 @@ import * as sync from './sync.js';
 import * as gcal from './gcal.js';
 import * as auth from './auth.js';
 import * as store from './store.js';
+import * as notes from './notes.js';
 import { priv, startOf, kindOf, stripLocal } from './model.js';
 import { ymd, addDays } from './dates.js';
 
@@ -51,6 +52,7 @@ export async function exportBackup() {
       .filter((o) => priv(o).uid && !['review', 'nag', 'digest'].includes(kindOf(o)))
       .map((o) => ({ masterUid: priv(o).uid, occ: ymd(startOf(o)), summary: o.summary, private: priv(o) })),
     localDone: sync.localDone(),
+    notes: notes.snapshot(), // notas, carpetas y borrados recientes
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -91,8 +93,9 @@ export async function importBackup(file) {
     }
   });
   if (data.localDone) sync.mergeLocalDone(data.localDone);
+  const notesAdded = data.notes ? notes.mergeIn(data.notes) : 0;
   if (data.settings?.reviewTime || data.settings?.visibleCals) {
     store.updateSettings({ ...(data.settings.reviewTime ? { reviewTime: data.settings.reviewTime } : {}), ...(data.settings.visibleCals ? { visibleCals: data.settings.visibleCals } : {}) });
   }
-  return { created, skipped, occ };
+  return { created, skipped, occ, notes: notesAdded };
 }

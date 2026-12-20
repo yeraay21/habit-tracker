@@ -35,12 +35,20 @@ export const ICON = {
 };
 
 let toastTimer = null;
-export function toast(msg, ms = 2600) {
+/** Mensaje breve abajo. Con { action, onAction } muestra un botón (p. ej. "Deshacer"). */
+export function toast(msg, ms = 2600, { action, onAction } = {}) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  const hide = () => el.classList.remove('show', 'has-action');
+  el.replaceChildren(document.createTextNode(msg));
+  if (action) {
+    el.append(h('button', { class: 'toast-btn', type: 'button', onclick: () => { hide(); onAction?.(); } }, action));
+    el.classList.add('has-action');
+  } else {
+    el.classList.remove('has-action');
+  }
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  toastTimer = setTimeout(hide, ms);
 }
 
 export const vibrate = (ms = 8) => { try { navigator.vibrate?.(ms); } catch { /* nada */ } };

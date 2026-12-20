@@ -201,4 +201,27 @@ La **clave** que aparece en Ajustes se genera sola: el servidor se queda con la 
 
 ---
 
+## 10. Notas
+
+La pestaña **Notas** sirve para apuntes, ideas y listas, organizados en carpetas.
+
+- **Carpetas:** pulsa **+ Carpeta**, ponle nombre, icono y color. Mantén pulsada una carpeta para editarla, cambiarla de orden o eliminarla (sus notas pasan a "Sin carpeta", no se borran).
+- **Nota nueva:** botón **+** (se crea en la carpeta que estés viendo) o, con la app instalada, mantén pulsado el icono → **Nueva nota**.
+- **Escribir:** se guarda sola. La barra de abajo añade casillas ☐, viñetas, listas numeradas y títulos. Al pulsar Intro en una lista, la siguiente línea sigue la lista; si la dejas vacía y vuelves a pulsar Intro, la lista termina.
+- **Leer y marcar:** **Listo** (o el ojo de arriba) muestra la nota formateada: las casillas se marcan con un toque, `**así**` sale en negrita y los enlaces se pueden abrir. Toca el texto para volver a editar.
+- **Organizar:** mantén pulsada una nota para fijarla arriba, moverla de carpeta, cambiarle el color, duplicarla, copiarla, compartirla o eliminarla (con **Deshacer**).
+- **Buscar:** el buscador mira títulos y texto, sin importar acentos ni mayúsculas.
+- **Personalizar** (Ajustes → Notas): vista en cuadrícula o lista, orden, tamaño de letra y si una nota se abre para escribir o para leer.
+
+### 10.1 Copia en Google Drive (recomendado)
+
+Sin esto, las notas solo están en el móvil: si borras los datos de Chrome o cambias de móvil, se pierden (salvo que exportes una copia de seguridad). Con Drive se guarda una copia privada en una **carpeta oculta** de tu Drive que solo ve esta app. No aparece entre tus archivos y la app no puede ver nada más de tu Drive.
+
+1. En Google Cloud (mismo proyecto): ☰ → **APIs y servicios → Biblioteca** → busca **Google Drive API** → **Habilitar**.
+2. *(Opcional)* **Google Auth Platform → Acceso a datos → Añadir o quitar permisos** → añade `https://www.googleapis.com/auth/drive.appdata` → Guardar.
+3. En la app: **Ajustes → Notas → Guardar también en Google Drive**. Google te pedirá entrar de nuevo: elige tu cuenta y **marca la casilla de Drive**.
+4. A partir de ahí, las notas se suben solas unos segundos después de cada cambio, y en otro dispositivo con la misma cuenta se juntan automáticamente. Si editas **la misma nota** en dos sitios a la vez, se queda la última edición.
+
+---
+
 Para la arquitectura, el modelo de datos y las decisiones de diseño, consulta [`CLAUDE.md`](CLAUDE.md).

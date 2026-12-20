@@ -8,11 +8,18 @@ import { renderSettings } from './ui/settings.js';
 import { openEditor } from './ui/editor.js';
 import { renderTodos } from './ui/todos.js';
 import * as push from './push.js';
+import * as notes from './notes.js';
+import { renderNotes, newNote } from './ui/notes.js';
+import { renderNote, closeNote } from './ui/note.js';
 import { todoItems, priv, isTracker, kindOf, displayTitle, donePatch, todoDonePatch } from './model.js';
 import { toast } from './ui/dom.js';
 import { ymd } from './dates.js';
 
-const views = { hoy: renderToday, pendientes: renderTodos, cal: renderCalendar, ajustes: renderSettings };
+let noteId = null; // nota abierta en el editor (#nota=<id>)
+const views = {
+  hoy: renderToday, pendientes: renderTodos, notas: renderNotes, cal: renderCalendar, ajustes: renderSettings,
+  nota: (root) => renderNote(root, noteId),
+};
 const main = document.getElementById('view');
 let current = 'hoy';
 
@@ -37,13 +44,24 @@ function route() {
     openEditor({});
     return;
   }
-  current = views[name] ? name : 'hoy';
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === current));
+  if (name === 'nueva-nota') { newNote({ replace: true }); return; } // atajo del icono
+  if (name.startsWith('nota=')) {
+    noteId = decodeURIComponent(name.slice(5));
+    current = 'nota';
+  } else {
+    closeNote(); // guarda y borra la nota si se quedó vacía
+    current = views[name] && name !== 'nota' ? name : 'hoy';
+  }
+  const tab = current === 'nota' ? 'notas' : current;
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === tab));
+  document.body.classList.toggle('note-open', current === 'nota');
   render(true);
   window.scrollTo(0, 0);
 }
 
 function render(enter = false) {
+  // El editor de notas se repinta solo: repintarlo desde fuera borraría el cursor.
+  if (!enter && current === 'nota') return;
   // En Ajustes no repintamos mientras escribes en un campo.
   if (!enter && current === 'ajustes' && main.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
   const y = window.scrollY;
@@ -92,10 +110,12 @@ async function boot() {
 
   document.getElementById('fab').addEventListener('click', () => {
     if (current === 'pendientes') openEditor({ kind: 'todo' });
+    else if (current === 'notas') newNote();
     else openEditor({ date: current === 'cal' ? selectedDate() : ymd(new Date()) });
   });
   window.addEventListener('hashchange', route);
   sync.subscribe(scheduleRender);
+  notes.subscribe(scheduleRender);
   auth.onChange(scheduleRender);
   route();
 
@@ -103,6 +123,7 @@ async function boot() {
   setInterval(() => { if (current === 'hoy' && document.visibilityState === 'visible') scheduleRender(); }, 30_000);
   sync.start();
   push.start();
+  notes.start();
 }
 
 boot();

@@ -14,7 +14,11 @@ export const SCOPES = [
   // Leer eventos y la lista de calendarios (sin poder modificarlos).
   'https://www.googleapis.com/auth/calendar.events.readonly',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  // Opcional: carpeta oculta y privada de la app en Google Drive (copia de las notas).
+  // Solo da acceso a los archivos que crea esta app, no al resto de tu Drive.
+  'https://www.googleapis.com/auth/drive.appdata',
 ];
+export const DRIVE_SCOPE = SCOPES[3];
 const REQUIRED = [SCOPES[0], SCOPES[1]];
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -56,6 +60,9 @@ export function status() {
   if (!isConfigured()) return 'unconfigured';
   return auth?.refreshToken ? 'signedIn' : 'signedOut';
 }
+
+/** ¿El usuario concedió este permiso en su último inicio de sesión? */
+export const hasScope = (scope) => !!auth?.scope?.split(' ').includes(scope);
 
 /** URL exacta de la app, que hay que registrar como "URI de redirección" en Google Cloud. */
 export function appUrl() {
@@ -163,6 +170,7 @@ export function signIn() {
       scope: SCOPES.join(' '),
       ux_mode: 'popup',
       select_account: true, // con varias cuentas en el móvil, que siempre pregunte cuál usar
+      include_granted_scopes: true,
       callback: async (resp) => {
         if (resp.error) return reject(new AuthError('popup', resp.error_description || resp.error));
         try {

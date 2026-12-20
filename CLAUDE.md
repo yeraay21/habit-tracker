@@ -33,6 +33,9 @@
 | Botón "Hecha" de la notificación | Abre la app con `#hecha=<clave>` y la app marca el elemento | El service worker no puede leer localStorage (tokens), así que no puede escribir en Google |
 | Avisos de Calendar con el push activo | Se mantienen por defecto (`settings.push.keepCal`); al desmarcarlo se borran los `nag` y `digest` | Respaldo hasta comprobar en el móvil real que el push llega |
 | Eventos externos marcados | La marca de "hecho" en eventos de otros calendarios (p. ej. `[Plan]`) se guarda **solo en local** (`localDone`) | No podemos escribir fuera de Tracker |
+| Notas | Pestaña "Notas" con carpetas planas (nombre, emoji, color, orden), notas con título, color y fijadas. **Primero en el móvil** (`localStorage` `notes`), no en Calendar. Pedidas por el usuario el 20-dic-2026 para unificar todo en una app | Funcionan sin conexión y abren al instante; Calendar no sirve para texto largo |
+| Copia de las notas | Opcional: un único JSON (`tracker-notes.json`) en la carpeta oculta `appDataFolder` de Google Drive (permiso `drive.appdata`, solo ve sus propios archivos). Fusión por elemento: gana el `updated` más reciente; los borrados dejan una marca (`deleted`, 120 días) para propagarse | No perder notas al cambiar de móvil o borrar datos. Sin backend. Conflicto en la misma nota editada en dos sitios a la vez: gana la última edición entera |
+| Formato de las notas | Texto con un Markdown mínimo (`- [ ]`, `- `, `1. `, `## `, `> `, `---`, `**negrita**`, enlaces). Se edita en un `textarea` y se lee renderizado con `h()` (nunca HTML) | Escribir rápido con el teclado del móvil y marcar casillas con un toque |
 | Diseño | Tema oscuro "cuaderno nocturno": fondo tinta cálida, acento lima `#d4ff3a`, fuentes Bricolage Grotesque + IBM Plex Mono | Uso frecuente de noche; el lima marca solo lo importante |
 
 ## Arquitectura
@@ -40,17 +43,19 @@
 index.html            shell: <main id="view">, barra inferior, botón +
 sw.js                 service worker (stale-while-revalidate; en localhost, primero la red)
 config.js             CLIENT_ID (público), zona horaria, ventana de sync, hora de revisión
-js/app.js             arranque, rutas por hash (#hoy #pendientes #cal #ajustes #nueva), repintado
+js/app.js             arranque, rutas por hash (#hoy #pendientes #notas #nota=<id> #cal #ajustes #nueva #nueva-nota), repintado
 js/auth.js            OAuth: signIn (popup GIS o redirección), canje, refresh, signOut
 js/gcal.js            REST Calendar v3; las funciones de escritura SOLO usan trackerCalId
 js/sync.js            caché server + cola outbox + vista combinada; flush, pull, revisión nocturna
 js/model.js           evento ↔ tarea/hábito, recurrencia, itemsForDay, pickNext, parches
 js/pushplan.js        plan de avisos push (función pura): qué notificar, cuándo y con qué insistencia
 js/push.js            activar/desactivar el push, subir el plan al Worker, cerrar avisos ya resueltos
-js/backup.js          exportar/importar JSON
-js/mock.js            Google Calendar falso para ?demo=1 (también prohíbe escribir fuera de Tracker)
+js/notes.js           notas y carpetas (localStorage), preferencias, fusión y sincronización con Drive
+js/drive.js           REST Drive v3 mínimo: buscar, leer, crear y actualizar un archivo en appDataFolder
+js/backup.js          exportar/importar JSON (incluye las notas)
+js/mock.js            Google Calendar y Drive falsos para ?demo=1 (también prohíbe escribir fuera de Tracker)
 js/store.js, dates.js utilidades
-js/ui/*.js            today, todos (pendientes sin fecha), calendar, editor, settings, items (filas/fichas), actions (tocar/mantener), dom (h(), sheet, toast)
+js/ui/*.js            today, todos (pendientes sin fecha), notes (lista, carpetas y hojas), note (editor), calendar, editor, settings, items (filas/fichas), actions (tocar/mantener), dom (h(), sheet, toast con "Deshacer")
 tools/dev-server.mjs  servidor estático local (node, sin dependencias)
 tools/push-local.mjs  el Worker de avisos en local (KV en memoria), para probar sin Cloudflare
 push/worker.js        Cloudflare Worker: API para la app, cifrado Web Push + VAPID, cron que envía lo que toca
@@ -73,6 +78,13 @@ push/wrangler.toml    configuración del Worker (cron y KV)
 - KV del Worker: `auth`, `vapid`, `subs`, `plan` (escribe la app), `mute` (escribe "Posponer"), `sent` (escribe el cron). Cada clave tiene un solo escritor porque KV es de consistencia eventual.
 - Ajustes en `settings.push` (`PUSH_DEFAULTS` en `pushplan.js`). Insistencia propia por elemento: `extendedProperties.private.nagm` (minutos, '' = según Ajustes, '0' = no insistir).
 - CSP: `connect-src` permite `https://*.workers.dev` (un dominio propio para el Worker exigiría añadirlo).
+
+### Notas
+- `notes.js` guarda `{ notes, folders, deleted }`. Nota: `{ id, title, body, folder ('' = sin carpeta), color, pinned, created, updated }`. Carpeta: `{ id, name, emoji, color, order, created, updated }`. Preferencias en `settings.notes` (`layout`, `sort`, `font`, `open`).
+- Toda escritura pasa por `notes.createNote/updateNote/deleteNote/...`, que guardan, avisan a la interfaz y programan la subida a Drive (2 s después). Sync también al abrir, al volver a la app, al recuperar la red y cada 5 min. Estado de Drive en `notesSync` (`enabled`, `fileId`, `lastSync`).
+- Drive se activa en Ajustes → Notas: vuelve a pedir el login (con `include_granted_scopes`) para conceder `drive.appdata`; `auth.hasScope()` mira el `scope` guardado en el canje. Hace falta la **Google Drive API activada** en el proyecto de Google Cloud.
+- Editor (`ui/note.js`): autoguardado a los 400 ms y al pasar a segundo plano; al salir, una nota vacía se borra. `app.js` **no repinta** la vista `nota` desde fuera (perdería el cursor); el editor se suscribe a `notes` para repintar solo su cabecera. Intro continúa casillas, viñetas y numeradas (`beforeinput`); los botones de la barra usan `pointerdown` + `preventDefault` para no cerrar el teclado. La vista de la nota quita la clase `enter`: su `transform` rompería la barra `position: fixed`.
+- `viewport` lleva `interactive-widget=resizes-content` para que la barra de formato quede encima del teclado en Android.
 
 ### Modelo de datos (eventos de Tracker)
 `extendedProperties.private`:
@@ -97,7 +109,8 @@ Representación:
 - Ajustes (demo) → "Simular sin conexión" o "Reiniciar demo".
 - Probado en demo (7-nov-2026): crear una tarea con aviso en Tracker, marcarla, la revisión nocturna se actualiza, hábitos con contador / días / N por semana, cola sin conexión con coalescencia, hábito creado sin conexión y marcado (camino `resolve`), calendario semana y mes, exportar e importar sin duplicados.
 - Pendientes y avisos (14-nov-2026): probada la lógica con un script de Node contra el mock (crear, un aviso por prioridad, retitular al marcar, borrar el aviso al vaciar una prioridad, cambiar prioridad y frecuencia, "hacerla hoy", sin escrituras en bucle). Igual para el resumen diario (uno por día con tareas sin hora, atrasadas en el de hoy, se borra al terminar, "sin avisos"). Interfaz vista en demo en escritorio (Pendientes, Hoy, Ajustes); el menú de mantener pulsado y el editor "Sin fecha" no se probaron a mano. Sin probar en Google real: que lleguen los 5 avisos de un mismo evento y `INTERVAL=3`.
-- Push (15-nov-2026): probado con Node el Worker (vector de cifrado de RFC 8291, firma VAPID, repeticiones, posponer, horas de silencio, reintentos, suscripción caducada) y `buildPlan` (grupos, avisos con hora, insistencia propia, relevo entre días). En demo con `tools/push-local.mjs`: tarjeta de Ajustes, subida del plan, enlace `#hecha=` y apagado/encendido de los avisos de Calendar. **Sin probar**: la suscripción real y la llegada de un push a un dispositivo (el permiso requiere al usuario), los botones de la notificación, que reaparezca al quitarla en Android y el despliegue en Cloudflare.
+- Push (15-nov-2026): probado con Node el Worker (vector de cifrado de RFC 8291, firma VAPID, repeticiones, posponer, horas de silencio, reintentos, suscripción caducada) y `buildPlan` (grupos, avisos con hora, insistencia propia, relevo entre días). En demo con `tools/push-local.mjs`: tarjeta de Ajustes, subida del plan, enlace `#hecha=` y apagado/encendido de los avisos de Calendar. Desplegado en Cloudflare y confirmado por el usuario el 15-nov-2026: la suscripción real funciona y llega la notificación de "Enviar prueba". **Sin probar**: los botones de la notificación ("Hecha", "Posponer"), que reaparezca al quitarla en Android y la puntualidad de los avisos con la app cerrada.
+- Notas (20-dic-2026): probado en demo en vista de móvil (375 px) — crear carpeta (nombre, emoji, color), nota nueva en la carpeta, casillas con la barra, Intro que continúa y cierra la lista, modo lectura con casillas que se marcan, negrita y enlaces, volver a la lista, mantener pulsado → eliminar → "Deshacer", buscador sin acentos, filtrar por carpeta, vista lista/cuadrícula, tarjeta de Ajustes, exportar con notas, y sync con el Drive falso (primera subida, cambios remotos y locales a la vez, borrado remoto que se propaga, sin conexión y reintento). **Sin probar**: Drive real (permiso, CORS de la subida multipart), el teclado de Android con la barra de formato y `beforeinput` con Gboard.
 - **Sin probar contra Google real** (faltan credenciales): el canje del código en el navegador (CORS de `oauth2.googleapis.com/token`), el popup de GIS dentro de la PWA instalada, el comportamiento real de `calendar.app.created` y las excepciones de ocurrencias en Google.
 
 ## Convenciones

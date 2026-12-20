@@ -16,6 +16,7 @@
   ],
   "shortcuts": [
     { "name": "Nueva tarea", "short_name": "Nueva", "url": "./#nueva", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Pendientes", "short_name": "Pendientes", "url": "./#pendientes", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Pendientes", "short_name": "Pendientes", "url": "./#pendientes", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Nueva nota", "short_name": "Nota", "url": "./#nueva-nota", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

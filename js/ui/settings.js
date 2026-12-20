@@ -5,6 +5,7 @@ import * as store from '../store.js';
 import { exportBackup, importBackup } from '../backup.js';
 import { reviewTimeBody, PRIOS, NAG_PRESETS, NAG_DEFAULTS } from '../model.js';
 import * as push from '../push.js';
+import * as notes from '../notes.js';
 import { pushConf, EVERY } from '../pushplan.js';
 import { CONFIG } from '../../config.js';
 import { h, toast } from './dom.js';
@@ -21,6 +22,7 @@ export function renderSettings(root) {
     accountCard(st),
     store.DEMO ? null : credentialsCard(s),
     calendarsCard(s),
+    notesCard(),
     pushCard(s),
     nagCard(s),
     reviewCard(s),
@@ -84,6 +86,7 @@ function accountCard(st) {
             store.del('localDone');
             store.del('lastError');
             sync.resetCache();
+            notes.forgetDriveFile(); // las notas se quedan en el móvil
             rerender();
           },
         }, 'Cerrar sesión')),
@@ -252,6 +255,63 @@ function pushCard(s) {
   return card;
 }
 
+/** Notas: copia en Google Drive y cómo se ven. */
+function notesCard() {
+  const p = notes.prefs();
+  const info = notes.syncInfo();
+  if (info.enabled && !info.available && auth.status() === 'signedIn') auth.preloadGis().catch(() => {});
+  const seg = (key, options) => h('div', { class: 'seg' }, options.map(([v, label]) => h('button', {
+    type: 'button', class: p[key] === v ? 'on' : '', 'aria-pressed': String(p[key] === v),
+    onclick: () => { notes.setPrefs({ [key]: v }); rerender(); },
+  }, label)));
+
+  const activate = async () => {
+    if (auth.status() !== 'signedIn') { toast('Primero inicia sesión con Google'); return; }
+    notes.setDriveEnabled(true);
+    if (notes.driveAvailable()) { rerender(); return; }
+    try {
+      await auth.signIn(); // pide también el permiso de Drive (marca su casilla)
+      if (!notes.driveAvailable()) { toast('No se concedió el permiso de Drive. Vuelve a intentarlo y marca su casilla.', 5000); return; }
+      toast('Drive activado: guardando tus notas…');
+      notes.syncNow();
+    } catch (e) {
+      toast(e.message, 4500);
+    }
+    rerender();
+  };
+
+  const STATES = { ok: 'Guardadas en Drive', syncing: 'Guardando…', offline: 'Sin conexión (se subirán luego)', error: 'Error con Drive', auth: 'Falta el permiso de Drive', idle: 'Pendiente de sincronizar' };
+  const driveBlock = info.enabled
+    ? [
+      h('div', { class: 'status-line' }, `☁️ ${info.available ? STATES[info.state] || info.state : STATES.auth}`),
+      info.lastSync ? h('p', { class: 'muted' }, `Última copia: ${new Date(info.lastSync).toLocaleString('es-ES')}`) : null,
+      info.msg ? h('p', { style: { color: 'var(--warn)' } }, info.msg) : null,
+      h('div', { class: 'btn-row', style: { marginBottom: '16px' } },
+        info.available
+          ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => notes.syncNow().then(rerender) }, 'Sincronizar ahora')
+          : h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: activate }, 'Dar permiso de Drive'),
+        h('button', {
+          class: 'btn btn-sm btn-ghost', type: 'button',
+          onclick: () => { notes.setDriveEnabled(false); toast('Las notas se quedan solo en este móvil'); rerender(); },
+        }, 'Dejar de usar Drive')),
+    ]
+    : [
+      h('p', null, 'Ahora tus notas solo están en este móvil. Si activas Drive, se guarda una copia privada (en una carpeta oculta que solo ve esta app) y no las pierdes si cambias de móvil o borras los datos.'),
+      h('button', { class: 'btn btn-sm btn-primary', type: 'button', style: { marginBottom: '16px' }, onclick: activate }, 'Guardar también en Google Drive'),
+    ];
+
+  return h('section', { class: 'card' },
+    h('h3', null, 'Notas'),
+    ...driveBlock.filter(Boolean),
+    h('div', { class: 'field' }, h('span', null, 'Vista'), seg('layout', [['grid', 'Cuadrícula'], ['list', 'Lista']])),
+    h('div', { class: 'field' }, h('span', null, 'Orden'), seg('sort', [['updated', 'Editadas'], ['created', 'Creadas'], ['title', 'A–Z']])),
+    h('div', { class: 'field' }, h('span', null, 'Tamaño de letra'), seg('font', [['s', 'Pequeña'], ['m', 'Normal'], ['l', 'Grande']])),
+    h('div', { class: 'field', style: { marginBottom: 0 } }, h('span', null, 'Al abrir una nota'),
+      seg('open', [['auto', 'Automático'], ['edit', 'Editar'], ['view', 'Leer']])),
+    p.open === 'auto' ? h('p', { class: 'hint', style: { margin: '8px 2px 0' } }, 'Automático: las notas con casillas se abren para marcarlas; el resto, para escribir.') : null,
+  );
+}
+
 /** Cada cuánto avisa el móvil de las pendientes sin fecha, según su prioridad. */
 function nagCard(s) {
   const conf = { ...NAG_DEFAULTS, ...(s.nag || {}) };
@@ -308,7 +368,7 @@ function backupCard() {
       if (!f) return;
       try {
         const r = await importBackup(f);
-        toast(`Importado: ${r.created} nuevos, ${r.skipped} ya existían, ${r.occ} marcas`, 4000);
+        toast(`Importado: ${r.created} nuevos, ${r.skipped} ya existían, ${r.occ} marcas${r.notes ? `, ${r.notes} notas` : ''}`, 4000);
       } catch (err) {
         toast(`No se pudo importar: ${err.message}`, 4000);
       }
@@ -317,7 +377,7 @@ function backupCard() {
   });
   return h('section', { class: 'card' },
     h('h3', null, 'Copia de seguridad'),
-    h('p', null, 'Exporta tus tareas, hábitos y su historial a un archivo JSON. Al importar no se duplica lo que ya existe.'),
+    h('p', null, 'Exporta tus tareas, hábitos, su historial y tus notas a un archivo JSON. Al importar no se duplica lo que ya existe.'),
     h('div', { class: 'btn-row' },
       h('button', {
         class: 'btn btn-sm', type: 'button',
